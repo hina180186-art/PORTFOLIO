@@ -247,7 +247,7 @@ export function TechStackSpheres({
   items = AGENCY_TECH_SPHERES,
   filterGroup = 'All 16',
   highlightedTech = null,
-  heightClass = 'h-[500px] sm:h-[580px]',
+  heightClass = 'h-[460px] sm:h-[520px]',
   compact = false,
 }: {
   items?: TechSphereDef[];
@@ -277,41 +277,48 @@ export function TechStackSpheres({
     if (!ctx) return;
 
     let width = container.clientWidth || 1000;
-    let height = container.clientHeight || 540;
+    let height = container.clientHeight || 520;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const computeScale = (w: number, h: number) => {
-      if (compact) return Math.min(0.46, w / 920);
-      return Math.min(0.68, Math.max(0.36, Math.min(w / 1450, h / 660)));
+    const computeRadius = (baseRadius: number, w: number) => {
+      const t = Math.max(0, Math.min(1, (baseRadius - 68) / (104 - 68)));
+      if (compact) {
+        return Math.min(34, Math.max(20, (20 + t * 10) * Math.min(1.15, w / 380)));
+      }
+      if (w < 640) {
+        // Mobile: strictly 22px–32px radii so all 16 spheres fit cleanly inside 460px height
+        const microScale = w < 340 ? w / 340 : 1;
+        return (22 + t * 10) * microScale;
+      }
+      // Desktop: 36px–56px radii scaled smoothly for arena width
+      const desktopScale = Math.min(1, w / 1060);
+      return (36 + t * 20) * Math.max(0.78, desktopScale);
     };
-
-    let scale = computeScale(width, height);
 
     const bodies: SphereBody[] = items.map((item, idx) => {
       const angle = (idx / items.length) * Math.PI * 2;
-      const ringDist = compact ? 75 : 150 + (idx % 3) * 45;
+      const ringDist = compact ? 70 : width < 640 ? 78 + (idx % 3) * 26 : 145 + (idx % 3) * 42;
       return {
         ...item,
         x: width * 0.5 + Math.cos(angle) * ringDist,
         y: height * 0.5 + Math.sin(angle) * (ringDist * 0.58),
-        vx: (Math.random() - 0.5) * 1.4,
-        vy: (Math.random() - 0.5) * 1.4,
-        r: item.radius * scale,
+        vx: (Math.random() - 0.5) * 1.2,
+        vy: (Math.random() - 0.5) * 1.2,
+        r: computeRadius(item.radius, width),
         phase: idx * 0.7,
       };
     });
 
     const resize = () => {
       width = container.clientWidth || 1000;
-      height = container.clientHeight || 540;
+      height = container.clientHeight || 520;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      scale = computeScale(width, height);
       for (const b of bodies) {
-        b.r = b.radius * scale;
+        b.r = computeRadius(b.radius, width);
       }
     };
     resize();
@@ -434,8 +441,32 @@ export function TechStackSpheres({
         }
       }
 
-      // Elastic Sphere-Sphere Collisions (Multiple relaxation passes for clean tight cluster)
-      for (let pass = 0; pass < 2; pass++) {
+      // Elastic Sphere-Sphere Collisions (Multiple relaxation passes) + Strict Boundary Clamp
+      const clampBody = (b: SphereBody) => {
+        const pad = 10;
+        const minX = b.r + pad;
+        const maxX = Math.max(minX, width - b.r - pad);
+        const minY = b.r + pad;
+        const maxY = Math.max(minY, height - b.r - pad);
+
+        if (b.x < minX) {
+          b.x = minX;
+          b.vx = Math.abs(b.vx) * 0.78;
+        } else if (b.x > maxX) {
+          b.x = maxX;
+          b.vx = -Math.abs(b.vx) * 0.78;
+        }
+
+        if (b.y < minY) {
+          b.y = minY;
+          b.vy = Math.abs(b.vy) * 0.78;
+        } else if (b.y > maxY) {
+          b.y = maxY;
+          b.vy = -Math.abs(b.vy) * 0.78;
+        }
+      };
+
+      for (let pass = 0; pass < 3; pass++) {
         for (let i = 0; i < bodies.length; i++) {
           for (let j = i + 1; j < bodies.length; j++) {
             const a = bodies[i];
@@ -443,7 +474,7 @@ export function TechStackSpheres({
             const dx = b.x - a.x;
             const dy = b.y - a.y;
             const dist = Math.hypot(dx, dy);
-            const minDist = a.r + b.r + 5;
+            const minDist = a.r + b.r + 4;
 
             if (dist > 0.001 && dist < minDist) {
               const nx = dx / dist;
@@ -481,6 +512,10 @@ export function TechStackSpheres({
               }
             }
           }
+        }
+
+        for (const b of bodies) {
+          clampBody(b);
         }
       }
 

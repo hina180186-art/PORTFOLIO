@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { MessageCircle, Copy, Check, CheckCircle2, MapPin } from 'lucide-react';
 import { SITE_CONFIG } from '../config/site';
-import { TechStackSpheres, TechSphereDef } from '../components/TechStackSpheres';
+import { ContactGravityWell } from '../components/ContactGravityWell';
 import { RevealLine, EDITORIAL_EASE } from '../components/MotionPrimitives';
 
 const SERVICE_PILLS = [
@@ -19,14 +19,6 @@ const BUDGET_PILLS = [
   '28K–45K PKR',
   '45K–120K+ PKR',
 ] as const;
-
-const CONTACT_SPHERES: TechSphereDef[] = [
-  { label: 'Next.js', radius: 96, category: 'FRONTEND', finish: 'obsidian', icon: 'nextjs' },
-  { label: 'React', radius: 88, category: 'FRONTEND', finish: 'travertine', icon: 'react' },
-  { label: 'Supabase', radius: 86, category: 'BACKEND', finish: 'bronze', icon: 'db' },
-  { label: 'Tailwind', radius: 84, category: 'FRONTEND', finish: 'glass', icon: 'wind' },
-  { label: 'WhatsApp', radius: 90, category: 'AI', finish: 'bronze', icon: 'chat' },
-];
 
 export function Contact() {
   const [searchParams] = useSearchParams();
@@ -118,12 +110,8 @@ NOTES: ${notes || 'Ready to launch high-speed digital infrastructure.'}`;
           </motion.p>
         </div>
 
-        <div className="lg:col-span-5 smoked-glass rounded-[28px] p-3">
-          <TechStackSpheres
-            items={CONTACT_SPHERES}
-            compact
-            heightClass="h-[195px] sm:h-[220px]"
-          />
+        <div className="lg:col-span-5 smoked-glass w-full h-[340px] sm:h-[380px] rounded-3xl overflow-hidden">
+          <ContactGravityWell />
         </div>
       </div>
 

@@ -133,7 +133,7 @@ export function About() {
             </h2>
           </div>
 
-          <div className="inline-flex flex-wrap gap-1.5 p-1 rounded-full bg-[#0D0B0A]/75 border border-[#F5EFE6]/12">
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl p-1.5 md:inline-flex md:rounded-full bg-[#0D0B0A]/75 border border-[#F5EFE6]/12">
             {SPHERE_FILTERS.map((group) => {
               const active = filterGroup === group;
               return (
@@ -145,7 +145,7 @@ export function About() {
                     setActiveTech(null);
                   }}
                   data-cursor="FILTER"
-                  className={`relative px-3.5 py-1.5 rounded-full font-mono text-[10px] uppercase tracking-[0.1em] transition-colors ${
+                  className={`relative w-full flex items-center justify-center text-center rounded-xl py-2 px-3 text-[11px] md:w-auto md:rounded-full md:px-3.5 md:py-1.5 font-mono md:text-[10px] uppercase tracking-[0.1em] transition-colors ${
                     active ? 'text-[#F5F0E8]' : 'text-[#B8AEA2] hover:text-[#F5F0E8]'
                   }`}
                 >
@@ -153,7 +153,7 @@ export function About() {
                     <motion.span
                       layoutId="aboutSphereFilterPill"
                       transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-                      className="absolute inset-0 rounded-full bg-gradient-to-r from-[#D95D39] to-[#C6865A] -z-10"
+                      className="absolute inset-0 rounded-xl md:rounded-full bg-gradient-to-r from-[#D95D39] to-[#C6865A] -z-10"
                     />
                   )}
                   {group}
@@ -166,7 +166,7 @@ export function About() {
         <TechStackSpheres
           filterGroup={filterGroup}
           highlightedTech={activeTech}
-          heightClass="h-[500px] sm:h-[580px]"
+          heightClass="h-[460px] sm:h-[520px]"
         />
 
         <div className="pt-5 mt-4 border-t border-[#F5EFE6]/10 flex flex-wrap items-center justify-between gap-3">
