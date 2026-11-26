@@ -1,452 +1,590 @@
-import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
-const TELEMETRY_MODES = [
-  {
-    code: '01 // EDGE ARCHITECTURE',
-    detail: '0.4s FCP · Cloudflare Global Delivery',
-    accent: '#D49A6A',
+function createBrushedBronzeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#8a8a8a';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let y = 0; y < 512; y++) {
+    const v = 115 + Math.floor(Math.random() * 55);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(0, y, 512, 1);
+  }
+  for (let i = 0; i < 420; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const w = 40 + Math.random() * 140;
+    const v = 90 + Math.floor(Math.random() * 100);
+    ctx.fillStyle = `rgba(${v},${v},${v},0.28)`;
+    ctx.fillRect(x, y, w, 1);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  return tex;
+}
+
+function createTravertineTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#cfcfcf';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let y = 0; y < 512; y += 3) {
+    const shade = 185 + Math.floor(Math.sin(y * 0.08) * 18 + Math.random() * 16);
+    ctx.fillStyle = `rgba(${shade},${shade},${shade},0.45)`;
+    ctx.fillRect(0, y, 512, 2);
+  }
+  for (let i = 0; i < 650; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const rx = 1 + Math.random() * 6;
+    const ry = 0.6 + Math.random() * 2;
+    const pit = 95 + Math.floor(Math.random() * 65);
+    ctx.fillStyle = `rgba(${pit},${pit},${pit},0.55)`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, (Math.random() - 0.5) * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+function createBeveledRingGeometry(
+  outerRadius: number,
+  innerRadius: number,
+  depth: number,
+  bevelThickness = 0.03,
+  bevelSize = 0.025
+): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, outerRadius, 0, Math.PI * 2, false);
+
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, innerRadius, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness,
+    bevelSize,
+    bevelSegments: 5,
+    curveSegments: 160,
+  });
+  geo.center();
+  return geo;
+}
+
+function createCircuitTubeGeometry(radius: number, waveAmp: number, waves: number) {
+  const pts: THREE.Vector3[] = [];
+  const count = 160;
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    const stepWave = Math.round(Math.sin(a * waves) * 2) * (waveAmp * 0.5);
+    const r = radius + Math.cos(a * waves) * waveAmp * 0.4;
+    pts.push(new THREE.Vector3(Math.cos(a) * r, stepWave, Math.sin(a) * r));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts, true);
+  return new THREE.TubeGeometry(curve, 200, 0.011, 10, true);
+}
+
+// Ensures bloom & edge pixels smoothly feather to zero alpha before canvas borders
+const RadialAlphaEdgeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
   },
-  {
-    code: '02 // STEELKHATA AI',
-    detail: '1,000+ SKUs · Real-Time Cloud Khata',
-    accent: '#D95D39',
-  },
-  {
-    code: '03 // COMMERCIAL AI ADS',
-    detail: '48-Hr Studio Turnaround · Urdu / EN',
-    accent: '#8FB996',
-  },
-];
-
-const VERTEX_SHADER = `
-  attribute vec2 aPos;
-  varying vec2 vUv;
-  void main() {
-    vUv = aPos * 0.5 + 0.5;
-    gl_Position = vec4(aPos, 0.0, 1.0);
-  }
-`;
-
-const FRAGMENT_SHADER = `
-  precision highp float;
-  varying vec2 vUv;
-
-  uniform vec2 uRes;
-  uniform float uTime;
-  uniform float uRotX;
-  uniform float uRotY;
-  uniform vec2 uMouse;
-
-  mat2 rot2(float a) {
-    float c = cos(a);
-    float s = sin(a);
-    return mat2(c, -s, s, c);
-  }
-
-  float smin(float a, float b, float k) {
-    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-    return mix(b, a, h) - k * h * (1.0 - h);
-  }
-
-  float sdTorus(vec3 p, vec2 t) {
-    vec2 q = vec2(length(p.xz) - t.x, p.y);
-    return length(q) - t.y;
-  }
-
-  // Scaled SDF geometry so full knot + all orbiting satellites at any angle
-  // remain strictly inside r <= 0.94 (projected within ~66% of canvas min-dimension)
-  vec2 mapScene(vec3 p) {
-    p.xz *= rot2(uRotY);
-    p.yz *= rot2(uRotX);
-
-    // 1. Mirror-Polished Champagne Bronze Twisted Torus-Knot
-    vec3 p1 = p;
-    p1.xy *= rot2(0.35 + sin(uTime * 0.45) * 0.08);
-    float a = atan(p1.z, p1.x);
-    vec3 q1 = vec3(length(p1.xz) - 0.56, p1.y, 0.0);
-    q1.xy *= rot2(a * 1.5 + uTime * 0.35);
-    float dKnotA = length(vec2(abs(q1.x) - 0.135, q1.y)) - 0.102;
-    dKnotA += sin(a * 3.0 + uTime * 0.8) * 0.007;
-
-    // 2. Interlocking Liquid Obsidian Glass Ring
-    vec3 p2 = p;
-    p2.xy *= rot2(-0.82);
-    p2.yz *= rot2(0.68);
-    float dObsidian = sdTorus(p2, vec2(0.64, 0.088));
-
-    // 3. Inner Warm Ivory / Chrome Precision Ring
-    vec3 p3 = p;
-    p3.xz *= rot2(0.92);
-    p3.xy *= rot2(1.05);
-    float dIvory = sdTorus(p3, vec2(0.47, 0.048));
-
-    // 4. Orbiting Studio Satellites (bounded at <= 0.93 total radial extent)
-    float t = uTime * 0.72;
-    vec3 s1Pos = vec3(cos(t) * 0.82, sin(t * 1.3) * 0.24, sin(t) * 0.82);
-    vec3 s2Pos = vec3(cos(t + 2.15) * 0.77, cos(t * 1.1) * 0.28, sin(t + 2.15) * 0.77);
-    vec3 s3Pos = vec3(cos(t + 4.25) * 0.79, sin(t * 0.9 + 1.0) * 0.20, sin(t + 4.25) * 0.79);
-
-    float dS1 = length(p - s1Pos) - 0.088;
-    float dS2 = length(p - s2Pos) - 0.068;
-    float dS3 = length(p - s3Pos) - 0.058;
-
-    float dBronze = smin(dKnotA, dS1, 0.04);
-    float dObsAll = min(dObsidian, dS3);
-    float dIvoryAll = min(dIvory, dS2);
-
-    vec2 res = vec2(dBronze, 0.0);
-    if (dObsAll < res.x) res = vec2(dObsAll, 1.0);
-    if (dIvoryAll < res.x) res = vec2(dIvoryAll, 2.0);
-    return res;
-  }
-
-  vec3 calcNormal(vec3 p) {
-    const float h = 0.0012;
-    const vec2 k = vec2(1.0, -1.0);
-    return normalize(
-      k.xyy * mapScene(p + k.xyy * h).x +
-      k.yyx * mapScene(p + k.yyx * h).x +
-      k.yxy * mapScene(p + k.yxy * h).x +
-      k.xxx * mapScene(p + k.xxx * h).x
-    );
-  }
-
-  vec3 evalStudioEnv(vec3 r) {
-    vec3 keyLight = normalize(vec3(0.65 + uMouse.x * 0.35, 0.75 + uMouse.y * 0.25, 0.65));
-    vec3 fillLight = normalize(vec3(-0.85, -0.35, 0.45));
-    vec3 rimLight = normalize(vec3(-0.2, 0.9, -0.75));
-
-    float h = clamp(r.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 env = mix(vec3(0.055, 0.043, 0.038), vec3(0.18, 0.13, 0.10), smoothstep(0.15, 0.65, h));
-    env = mix(env, vec3(0.08, 0.065, 0.06), smoothstep(0.65, 1.0, h));
-
-    float softbox1 = pow(max(0.0, dot(r, keyLight)), 18.0);
-    float softbox1Sharp = pow(max(0.0, dot(r, keyLight)), 96.0);
-    float softbox2 = pow(max(0.0, dot(r, fillLight)), 10.0);
-    float rimGlow = pow(max(0.0, dot(r, rimLight)), 14.0);
-
-    env += vec3(0.97, 0.94, 0.89) * softbox1 * 0.78;
-    env += vec3(1.0, 0.98, 0.94) * softbox1Sharp * 1.15;
-    env += vec3(0.83, 0.60, 0.41) * softbox2 * 0.58;
-    env += vec3(0.95, 0.88, 0.78) * rimGlow * 0.5;
-    return env;
-  }
-
-  void main() {
-    vec2 uv = (gl_FragCoord.xy - 0.5 * uRes.xy) / min(uRes.x, uRes.y);
-    uv.y -= sin(uTime * 1.35) * 0.014;
-
-    // Camera distance 5.6 + focal 1.65 ensures 0.94 world radius maps to <= 0.33 uv (66% of canvas)
-    vec3 ro = vec3(uMouse.x * 0.14, uMouse.y * 0.12, 5.6);
-    vec3 ta = vec3(0.0, 0.0, 0.0);
-    vec3 ww = normalize(ta - ro);
-    vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
-    vec3 vv = normalize(cross(uu, ww));
-    vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.65 * ww);
-
-    // Generous bounding sphere that encloses all satellites comfortably inside canvas
-    float b = dot(ro, rd);
-    float c = dot(ro, ro) - 1.16 * 1.16;
-    if (b * b - c < 0.0) {
-      gl_FragColor = vec4(0.0);
-      return;
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }
-
-    float t = 0.0;
-    float matId = -1.0;
-    bool hit = false;
-
-    for (int i = 0; i < 64; i++) {
-      vec3 p = ro + rd * t;
-      vec2 d = mapScene(p);
-      if (d.x < 0.0012) {
-        hit = true;
-        matId = d.y;
-        break;
-      }
-      t += d.x;
-      if (t > 8.0) break;
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      float dist = distance(vUv, vec2(0.5));
+      float mask = 1.0 - smoothstep(0.39, 0.495, dist);
+      // Convert bright bloom on empty alpha into subtle premultiplied radiance, clipped by circular mask
+      float lum = max(tex.r, max(tex.g, tex.b));
+      float finalAlpha = clamp(max(tex.a, lum * 0.85) * mask, 0.0, 1.0);
+      gl_FragColor = vec4(tex.rgb * mask, finalAlpha);
     }
+  `,
+};
 
-    if (!hit) {
-      gl_FragColor = vec4(0.0);
-      return;
-    }
-
-    vec3 p = ro + rd * t;
-    vec3 n = calcNormal(p);
-    vec3 v = -rd;
-    vec3 r = reflect(-v, n);
-
-    vec3 lightDir = normalize(vec3(0.7 + uMouse.x * 0.4, 0.85 + uMouse.y * 0.3, 0.75));
-    vec3 halfVec = normalize(lightDir + v);
-
-    float ndotl = max(0.0, dot(n, lightDir));
-    float ndotv = max(0.0, dot(n, v));
-    float fresnel = pow(1.0 - ndotv, 4.0);
-
-    vec3 env = evalStudioEnv(r);
-    vec3 col = vec3(0.0);
-
-    if (matId < 0.5) {
-      vec3 base = vec3(0.831, 0.604, 0.416);
-      vec3 shadowTint = vec3(0.24, 0.13, 0.07);
-      float spec = pow(max(0.0, dot(n, halfVec)), 72.0);
-      col = mix(shadowTint, base, ndotl * 0.85 + 0.15);
-      col = mix(col, env * vec3(1.05, 0.86, 0.70), 0.54 + fresnel * 0.38);
-      col += vec3(1.0, 0.94, 0.86) * spec * 0.98;
-      col += vec3(0.97, 0.95, 0.91) * fresnel * 0.34;
-    } else if (matId < 1.5) {
-      vec3 base = vec3(0.078, 0.067, 0.063);
-      float spec = pow(max(0.0, dot(n, halfVec)), 128.0);
-      col = base * (0.45 + 0.55 * ndotl);
-      col += env * (0.3 + fresnel * 0.9);
-      col += vec3(0.97, 0.95, 0.92) * spec * 1.2;
-      col += vec3(0.83, 0.60, 0.42) * pow(1.0 - ndotv, 3.0) * 0.28;
-    } else {
-      vec3 base = vec3(0.968, 0.949, 0.918);
-      float spec = pow(max(0.0, dot(n, halfVec)), 90.0);
-      col = base * (0.38 + 0.62 * ndotl);
-      col = mix(col, env * 1.15, 0.42 + fresnel * 0.4);
-      col += vec3(1.0) * spec * 0.95;
-    }
-
-    col = col / (col + vec3(0.85));
-    col = pow(col, vec3(0.92));
-
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
+const PLAQUES = [
+  { id: 'edge', main: '0.4s', sub: 'EDGE' },
+  { id: 'uptime', main: '99.9%', sub: 'UPTIME' },
+  { id: 'ai', main: 'AI', sub: 'ORBIT' },
+] as const;
 
 export function HeroSculpture({ compact = false }: { compact?: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [modeIdx, setModeIdx] = useState(0);
-
-  const rotRef = useRef({ rx: 0.32, ry: 0.25, vx: 0.002, vy: 0.0075 });
-  const mouseRef = useRef({ x: 0.2, y: 0.15, targetX: 0.2, targetY: 0.15 });
-  const dragRef = useRef({ active: false, lastX: 0, lastY: 0, moved: false });
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const plaqueRefs = useRef<Array<HTMLDivElement | null>>([null, null, null]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = containerRef.current;
+    if (!container) return;
 
-    const size = compact ? 250 : 440;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(size * dpr);
-    canvas.height = Math.floor(size * dpr);
-    canvas.style.width = `${size}px`;
-    canvas.style.height = `${size}px`;
+    const getSize = () =>
+      compact ? 250 : Math.min(container.clientWidth || 460, 460);
 
-    const gl = canvas.getContext('webgl', {
-      alpha: true,
+    let size = getSize();
+
+    // 1. Renderer with ACESFilmicToneMapping & Transparent Alpha
+    const renderer = new THREE.WebGLRenderer({
       antialias: true,
-      premultipliedAlpha: false,
+      alpha: true,
+      premultipliedAlpha: true,
       powerPreference: 'high-performance',
     });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(size, size);
+    renderer.setClearColor(0x000000, 0);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = `${size}px`;
+    renderer.domElement.style.height = `${size}px`;
+    renderer.domElement.style.touchAction = 'none';
+    container.appendChild(renderer.domElement);
 
-    let rafId = 0;
+    // 2. Scene + Procedural Studio Environment Map (RoomEnvironment)
+    const scene = new THREE.Scene();
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.95;
+    roomEnv.dispose();
 
-    if (gl) {
-      const compile = (type: number, src: string) => {
-        const s = gl.createShader(type);
-        if (!s) return null;
-        gl.shaderSource(s, src);
-        gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-          gl.deleteShader(s);
-          return null;
-        }
-        return s;
-      };
+    // 3. Camera (FOV & Distance tuned so outer assembly + bloom fits cleanly inside circular mask)
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
+    camera.position.set(0, 0.35, 6.8);
 
-      const vs = compile(gl.VERTEX_SHADER, VERTEX_SHADER);
-      const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SHADER);
+    // 4. Damped OrbitControls
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableZoom = false;
+    controls.enablePan = false;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.rotateSpeed = 0.65;
 
-      if (vs && fs) {
-        const prog = gl.createProgram();
-        if (prog) {
-          gl.attachShader(prog, vs);
-          gl.attachShader(prog, fs);
-          gl.linkProgram(prog);
+    // 5. Three-Point Rim & Core Studio Lighting
+    const keyLight = new THREE.DirectionalLight('#FFE4C4', 2.4);
+    keyLight.position.set(5, 6, 5);
+    scene.add(keyLight);
 
-          if (gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-            gl.useProgram(prog);
-            const buf = gl.createBuffer();
-            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-            gl.bufferData(
-              gl.ARRAY_BUFFER,
-              new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-              gl.STATIC_DRAW
-            );
+    const rimLight = new THREE.PointLight('#D94E34', 4.5, 12);
+    rimLight.position.set(-4, -3, 3);
+    scene.add(rimLight);
 
-            const aPos = gl.getAttribLocation(prog, 'aPos');
-            gl.enableVertexAttribArray(aPos);
-            gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    const coreLight = new THREE.PointLight('#FFB347', 6.0, 6);
+    coreLight.position.set(0, 0, 0);
+    scene.add(coreLight);
 
-            const uRes = gl.getUniformLocation(prog, 'uRes');
-            const uTime = gl.getUniformLocation(prog, 'uTime');
-            const uRotX = gl.getUniformLocation(prog, 'uRotX');
-            const uRotY = gl.getUniformLocation(prog, 'uRotY');
-            const uMouse = gl.getUniformLocation(prog, 'uMouse');
+    // 6. Post-Processing: Selective UnrealBloomPass (threshold > 1.0 blooms only HDR emissive core/circuits)
+    const dpr = renderer.getPixelRatio();
+    const renderTarget = new THREE.WebGLRenderTarget(
+      Math.floor(size * dpr),
+      Math.floor(size * dpr),
+      { type: THREE.HalfFloatType, samples: 4 }
+    );
+    const composer = new EffectComposer(renderer, renderTarget);
+    const renderPass = new RenderPass(scene, camera);
+    renderPass.clearColor = new THREE.Color(0x000000);
+    renderPass.clearAlpha = 0;
+    composer.addPass(renderPass);
 
-            gl.viewport(0, 0, canvas.width, canvas.height);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(size * dpr, size * dpr),
+      0.55,
+      0.65,
+      1.02
+    );
+    bloomPass.blendMaterial.blending = THREE.CustomBlending;
+    bloomPass.blendMaterial.blendEquation = THREE.AddEquation;
+    bloomPass.blendMaterial.blendSrc = THREE.OneFactor;
+    bloomPass.blendMaterial.blendDst = THREE.OneFactor;
+    bloomPass.blendMaterial.blendSrcAlpha = THREE.ZeroFactor;
+    bloomPass.blendMaterial.blendDstAlpha = THREE.OneFactor;
+    composer.addPass(bloomPass);
 
-            const start = performance.now();
+    composer.addPass(new OutputPass());
+    composer.addPass(new ShaderPass(RadialAlphaEdgeShader));
 
-            const renderWebGL = (now: number) => {
-              const t = (now - start) * 0.001;
-              const rot = rotRef.current;
+    // 7. Procedural PBR Textures
+    const bronzeTex = createBrushedBronzeTexture();
+    const travertineTex = createTravertineTexture();
 
-              if (!dragRef.current.active) {
-                rot.ry += rot.vy;
-                rot.rx += rot.vx;
-                rot.vy += (0.0068 - rot.vy) * 0.03;
-                rot.vx += (0.0016 - rot.vx) * 0.03;
-              }
+    // 8. Root Astrolabe Group
+    const root = new THREE.Group();
+    scene.add(root);
 
-              mouseRef.current.x += (mouseRef.current.targetX - mouseRef.current.x) * 0.08;
-              mouseRef.current.y += (mouseRef.current.targetY - mouseRef.current.y) * 0.08;
+    // Layer A: 3 Intersecting Sculpted Brushed-Bronze Gimbal Rings (ExtrudeGeometry)
+    const bronzeMat = new THREE.MeshPhysicalMaterial({
+      color: '#C6865A',
+      metalness: 0.94,
+      roughness: 0.22,
+      clearcoat: 0.4,
+      clearcoatRoughness: 0.15,
+      roughnessMap: bronzeTex,
+      bumpMap: bronzeTex,
+      bumpScale: 0.014,
+    });
 
-              gl.clearColor(0, 0, 0, 0);
-              gl.clear(gl.COLOR_BUFFER_BIT);
-              gl.uniform2f(uRes, canvas.width, canvas.height);
-              gl.uniform1f(uTime, t);
-              gl.uniform1f(uRotX, rot.rx);
-              gl.uniform1f(uRotY, rot.ry);
-              gl.uniform2f(uMouse, mouseRef.current.x, mouseRef.current.y);
+    const bronzeRingGeo1 = createBeveledRingGeometry(1.74, 1.62, 0.06, 0.03, 0.025);
+    const bronzeRingGeo2 = createBeveledRingGeometry(1.64, 1.54, 0.052, 0.028, 0.022);
+    const bronzeRingGeo3 = createBeveledRingGeometry(1.54, 1.45, 0.046, 0.025, 0.02);
 
-              gl.drawArrays(gl.TRIANGLES, 0, 6);
-              rafId = requestAnimationFrame(renderWebGL);
-            };
+    const bronzeRing1 = new THREE.Mesh(bronzeRingGeo1, bronzeMat);
+    bronzeRing1.rotation.set(0.45, 0.2, 0.15);
+    const bronzeRing2 = new THREE.Mesh(bronzeRingGeo2, bronzeMat);
+    bronzeRing2.rotation.set(-0.72, 0.55, -0.3);
+    const bronzeRing3 = new THREE.Mesh(bronzeRingGeo3, bronzeMat);
+    bronzeRing3.rotation.set(1.1, -0.45, 0.6);
 
-            rafId = requestAnimationFrame(renderWebGL);
-            return () => {
-              cancelAnimationFrame(rafId);
-              gl.deleteProgram(prog);
-              gl.deleteShader(vs);
-              gl.deleteShader(fs);
-            };
-          }
-        }
+    root.add(bronzeRing1, bronzeRing2, bronzeRing3);
+
+    // Layer B: Textured Warm Travertine Stone Structural Ring
+    const travertineMat = new THREE.MeshStandardMaterial({
+      color: '#E6DDD0',
+      roughness: 0.72,
+      metalness: 0.08,
+      bumpMap: travertineTex,
+      roughnessMap: travertineTex,
+      bumpScale: 0.028,
+    });
+    const travertineGeo = createBeveledRingGeometry(1.42, 1.29, 0.068, 0.03, 0.025);
+    const travertineRing = new THREE.Mesh(travertineGeo, travertineMat);
+    travertineRing.rotation.set(0.25, -0.6, 0.78);
+    root.add(travertineRing);
+
+    // Layer C: Anodized Matte Obsidian Mechanical Ring with 24 Rivets & Inner Struts
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      color: '#161312',
+      metalness: 0.88,
+      roughness: 0.32,
+    });
+    const obsidianRingGroup = new THREE.Group();
+    const obsidianGeo = createBeveledRingGeometry(1.31, 1.21, 0.056, 0.024, 0.02);
+    const obsidianRing = new THREE.Mesh(obsidianGeo, obsidianMat);
+    obsidianRingGroup.add(obsidianRing);
+
+    const rivetGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.115, 16);
+    const strutGeo = new THREE.BoxGeometry(0.026, 0.072, 0.04);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const rivet = new THREE.Mesh(rivetGeo, bronzeMat);
+      rivet.position.set(Math.cos(a) * 1.26, Math.sin(a) * 1.26, 0);
+      rivet.rotation.x = Math.PI / 2;
+      obsidianRingGroup.add(rivet);
+
+      if (i % 4 === 0) {
+        const strut = new THREE.Mesh(strutGeo, bronzeMat);
+        strut.position.set(Math.cos(a) * 1.19, Math.sin(a) * 1.19, 0);
+        strut.rotation.z = a + Math.PI / 2;
+        obsidianRingGroup.add(strut);
       }
     }
+    obsidianRingGroup.rotation.set(-0.5, 0.35, -0.45);
+    root.add(obsidianRingGroup);
 
-    const ctx2d = canvas.getContext('2d');
-    if (!ctx2d) return;
-    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-    let fallbackT = 0;
+    // Layer D: Faceted Dark Smoked-Glass Containment Shell & Glowing Circuitry
+    const glassGeo = new THREE.IcosahedronGeometry(1.06, 1);
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: '#1A1412',
+      attenuationColor: new THREE.Color('#241814'),
+      attenuationDistance: 0.55,
+      transmission: 0.88,
+      opacity: 1,
+      transparent: true,
+      roughness: 0.12,
+      ior: 1.52,
+      thickness: 0.8,
+      specularIntensity: 1.0,
+      metalness: 0.05,
+    });
+    const glassShell = new THREE.Mesh(glassGeo, glassMat);
+    root.add(glassShell);
 
-    const renderFallback = () => {
-      fallbackT += 0.02;
-      ctx2d.clearRect(0, 0, size, size);
-      const cx = size / 2;
-      const cy = size / 2 + Math.sin(fallbackT) * 5;
-      const r = size * 0.25;
-      const grad = ctx2d.createRadialGradient(cx - r * 0.35, cy - r * 0.35, r * 0.08, cx, cy, r);
-      grad.addColorStop(0, '#F7F2EA');
-      grad.addColorStop(0.35, '#D49A6A');
-      grad.addColorStop(0.78, '#141110');
-      grad.addColorStop(1, '#0D0B0A');
-      ctx2d.fillStyle = grad;
-      ctx2d.beginPath();
-      ctx2d.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx2d.fill();
-      rafId = requestAnimationFrame(renderFallback);
+    const glassEdges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(glassGeo),
+      new THREE.LineBasicMaterial({
+        color: '#C6865A',
+        transparent: true,
+        opacity: 0.32,
+      })
+    );
+    glassShell.add(glassEdges);
+
+    // 2 Concentric Glowing Circuit Rings inside the Glass Shell
+    const circuitMat1 = new THREE.MeshStandardMaterial({
+      color: '#F2994A',
+      emissive: '#F2994A',
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+      metalness: 0.5,
+      toneMapped: false,
+    });
+    const circuitMat2 = new THREE.MeshStandardMaterial({
+      color: '#D94E34',
+      emissive: '#D94E34',
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+      metalness: 0.5,
+      toneMapped: false,
+    });
+    const circuitRing1 = new THREE.Mesh(createCircuitTubeGeometry(0.84, 0.08, 8), circuitMat1);
+    circuitRing1.rotation.set(0.5, 0.2, 0.3);
+    const circuitRing2 = new THREE.Mesh(createCircuitTubeGeometry(0.74, 0.07, 6), circuitMat2);
+    circuitRing2.rotation.set(-0.6, -0.4, 0.7);
+    root.add(circuitRing1, circuitRing2);
+
+    // Layer E: Radiant Golden-Amber Icosahedron Core + Inner Wireframe Cage
+    const coreGroup = new THREE.Group();
+    const coreGeo = new THREE.IcosahedronGeometry(0.46, 0);
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: '#FFD27D',
+      emissive: '#FF8C24',
+      emissiveIntensity: 2.8,
+      roughness: 0.16,
+      metalness: 0.2,
+      toneMapped: false,
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    coreGroup.add(coreMesh);
+
+    const coreCage = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(0.54, 0)),
+      new THREE.LineBasicMaterial({
+        color: '#FFE4C4',
+        transparent: true,
+        opacity: 0.72,
+      })
+    );
+    coreGroup.add(coreCage);
+    root.add(coreGroup);
+
+    // Layer F: 5 Razor-Thin Orbital Wires (TorusGeometry) + Gliding Metallic Micro-Nodes
+    const wireMat = new THREE.MeshStandardMaterial({
+      color: '#C6865A',
+      metalness: 0.9,
+      roughness: 0.25,
+      transparent: true,
+      opacity: 0.45,
+    });
+    const nodeMat = new THREE.MeshStandardMaterial({
+      color: '#FFE4C4',
+      emissive: '#F2994A',
+      emissiveIntensity: 2.1,
+      metalness: 0.85,
+      roughness: 0.15,
+      toneMapped: false,
+    });
+
+    const nodeGeo = new THREE.SphereGeometry(0.025, 16, 16);
+    const orbitalTracks = [
+      { r: 1.82, rx: 0.65, ry: 0.25, rz: 0.1, speed: 0.75 },
+      { r: 1.76, rx: -0.5, ry: 0.85, rz: 0.4, speed: -0.62 },
+      { r: 1.69, rx: 1.15, ry: -0.3, rz: -0.5, speed: 0.88 },
+      { r: 1.6, rx: -0.95, ry: -0.65, rz: 0.25, speed: -0.78 },
+      { r: 1.5, rx: 0.35, ry: 1.15, rz: -0.7, speed: 0.95 },
+    ].map((cfg, i) => {
+      const group = new THREE.Group();
+      group.rotation.set(cfg.rx, cfg.ry, cfg.rz);
+      const wire = new THREE.Mesh(new THREE.TorusGeometry(cfg.r, 0.004, 16, 200), wireMat);
+      const node = new THREE.Mesh(nodeGeo, nodeMat);
+      group.add(wire, node);
+      root.add(group);
+      return { ...cfg, group, node, phase: i * 1.4 };
+    });
+
+    // 3D Anchor Points attached directly to outer gimbal rings for the 3 micro-plaques
+    const anchor1 = new THREE.Object3D();
+    anchor1.position.set(Math.cos(2.35) * 1.72, Math.sin(2.35) * 1.72, 0.08);
+    bronzeRing1.add(anchor1);
+
+    const anchor2 = new THREE.Object3D();
+    anchor2.position.set(Math.cos(0.65) * 1.62, Math.sin(0.65) * 1.62, 0.08);
+    bronzeRing2.add(anchor2);
+
+    const anchor3 = new THREE.Object3D();
+    anchor3.position.set(Math.cos(4.15) * 1.52, Math.sin(4.15) * 1.52, 0.08);
+    bronzeRing3.add(anchor3);
+
+    const anchors = [anchor1, anchor2, anchor3];
+    const tmpVec = new THREE.Vector3();
+
+    const mouse = { x: 0, y: 0, sx: 0, sy: 0 };
+    const onMouseMove = (e: MouseEvent) => {
+      mouse.x = (e.clientX / window.innerWidth - 0.5) * 2;
+      mouse.y = (e.clientY / window.innerHeight - 0.5) * 2;
+    };
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+
+    let resizeRaf = 0;
+    const resizeObserver = new ResizeObserver(() => {
+      cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        size = getSize();
+        const pixelRatio = renderer.getPixelRatio();
+        renderer.setSize(size, size);
+        renderer.domElement.style.width = `${size}px`;
+        renderer.domElement.style.height = `${size}px`;
+        composer.setSize(size, size);
+        bloomPass.setSize(size * pixelRatio, size * pixelRatio);
+        camera.aspect = 1;
+        camera.updateProjectionMatrix();
+      });
+    });
+    resizeObserver.observe(container);
+
+    let rafId = 0;
+    const clock = new THREE.Clock();
+
+    const animate = () => {
+      const t = clock.getElapsedTime();
+
+      mouse.sx += (mouse.x - mouse.sx) * 0.05;
+      mouse.sy += (mouse.y - mouse.sy) * 0.05;
+      root.position.x = mouse.sx * 0.07;
+      root.position.y = Math.sin(t * 1.4) * 0.045 - mouse.sy * 0.05;
+
+      bronzeRing1.rotation.y += 0.0038;
+      bronzeRing1.rotation.x += 0.0014;
+
+      bronzeRing2.rotation.x -= 0.0032;
+      bronzeRing2.rotation.z += 0.0022;
+
+      bronzeRing3.rotation.z -= 0.0041;
+      bronzeRing3.rotation.y += 0.0018;
+
+      travertineRing.rotation.y -= 0.0028;
+      travertineRing.rotation.x += 0.0016;
+
+      obsidianRingGroup.rotation.z += 0.0034;
+      obsidianRingGroup.rotation.y -= 0.0021;
+
+      glassShell.rotation.y += 0.0026;
+      glassShell.rotation.x -= 0.0015;
+
+      circuitRing1.rotation.y += 0.0075;
+      circuitRing2.rotation.z -= 0.0068;
+
+      const corePulse = 1 + Math.sin(t * 2.5) * 0.08;
+      coreGroup.scale.setScalar(corePulse);
+      coreGroup.rotation.y += 0.011;
+      coreGroup.rotation.x += 0.0065;
+      coreLight.intensity = 5.2 + Math.sin(t * 2.5) * 1.4;
+
+      for (const track of orbitalTracks) {
+        const a = track.phase + t * track.speed;
+        track.node.position.set(Math.cos(a) * track.r, Math.sin(a) * track.r, 0);
+      }
+
+      controls.update();
+      composer.render();
+
+      if (!compact) {
+        root.updateMatrixWorld();
+        for (let i = 0; i < anchors.length; i++) {
+          const el = plaqueRefs.current[i];
+          if (!el) continue;
+          anchors[i].getWorldPosition(tmpVec);
+          tmpVec.project(camera);
+
+          const rawX = (tmpVec.x * 0.5 + 0.5) * size;
+          const rawY = (-tmpVec.y * 0.5 + 0.5) * size;
+          const clampedX = Math.max(40, Math.min(size - 40, rawX));
+          const clampedY = Math.max(26, Math.min(size - 26, rawY));
+          const depthOpacity = tmpVec.z < 0.99 ? (tmpVec.z > 0.85 ? 0.65 : 0.96) : 0;
+
+          el.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0) translate(-50%, -50%)`;
+          el.style.opacity = `${depthOpacity}`;
+        }
+      }
+
+      rafId = requestAnimationFrame(animate);
     };
 
-    rafId = requestAnimationFrame(renderFallback);
-    return () => cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(animate);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      cancelAnimationFrame(resizeRaf);
+      resizeObserver.disconnect();
+      window.removeEventListener('mousemove', onMouseMove);
+      controls.dispose();
+      composer.dispose();
+      renderTarget.dispose();
+      envRT.dispose();
+      pmremGenerator.dispose();
+      bronzeTex.dispose();
+      travertineTex.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+    };
   }, [compact]);
 
-  const currentMode = TELEMETRY_MODES[modeIdx];
-
   return (
-    <div className="relative overflow-visible flex flex-col items-center justify-center select-none">
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute rounded-full blur-3xl opacity-60 ${
-          compact ? 'w-48 h-48' : 'w-80 h-80'
-        }`}
-        style={{
-          background:
-            'radial-gradient(circle, rgba(212,154,106,0.34) 0%, rgba(217,93,57,0.14) 55%, transparent 75%)',
-        }}
-      />
-
-      <canvas
-        ref={canvasRef}
-        data-cursor="DRAG 3D"
-        onPointerDown={(e) => {
-          dragRef.current = {
-            active: true,
-            lastX: e.clientX,
-            lastY: e.clientY,
-            moved: false,
-          };
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          mouseRef.current.targetX = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
-          mouseRef.current.targetY = -((e.clientY - rect.top) / rect.height - 0.5) * 2;
-
-          if (dragRef.current.active) {
-            const dx = e.clientX - dragRef.current.lastX;
-            const dy = e.clientY - dragRef.current.lastY;
-            if (Math.hypot(dx, dy) > 3) dragRef.current.moved = true;
-            rotRef.current.ry += dx * 0.012;
-            rotRef.current.rx += dy * 0.012;
-            rotRef.current.vy = dx * 0.008;
-            rotRef.current.vx = dy * 0.008;
-            dragRef.current.lastX = e.clientX;
-            dragRef.current.lastY = e.clientY;
-          }
-        }}
-        onPointerUp={() => {
-          const moved = dragRef.current.moved;
-          dragRef.current.active = false;
-          if (!moved) {
-            setModeIdx((prev) => (prev + 1) % TELEMETRY_MODES.length);
-          }
-        }}
-        onPointerLeave={() => {
-          mouseRef.current.targetX = 0.2;
-          mouseRef.current.targetY = 0.15;
-        }}
-        className="relative z-10 touch-none overflow-visible"
-      />
-
-      {!compact && (
-        <button
-          type="button"
-          onClick={() => setModeIdx((prev) => (prev + 1) % TELEMETRY_MODES.length)}
-          data-cursor="SELECT"
-          className="relative z-10 -mt-4 inline-flex items-center gap-3 px-4 py-2 rounded-full smoked-glass hover:border-[#D49A6A]/55 transition-colors"
-        >
-          <span
-            className="w-2 h-2 rounded-full"
-            style={{ backgroundColor: currentMode.accent }}
-          />
-          <AnimatePresence mode="wait">
-            <motion.span
-              key={currentMode.code}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18 }}
-              className="flex items-center gap-2.5"
-            >
-              <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#F5F0E8] font-medium">
-                {currentMode.code}
-              </span>
-              <span className="hidden sm:inline font-mono text-[10px] uppercase tracking-[0.1em] text-[#B8AEA2]">
-                · {currentMode.detail}
-              </span>
-            </motion.span>
-          </AnimatePresence>
-        </button>
-      )}
+    <div
+      ref={containerRef}
+      data-cursor="DRAG 3D"
+      className={`relative ${
+        compact ? 'w-[250px]' : 'w-[320px] sm:w-[460px] max-w-[460px]'
+      } aspect-square mx-auto flex items-center justify-center select-none overflow-visible cursor-grab active:cursor-grabbing`}
+    >
+      {/* Compact Integrated Glass Telemetry Micro-Plaques Anchored to Outer Rings */}
+      {!compact &&
+        PLAQUES.map((plaque, idx) => (
+          <div
+            key={plaque.id}
+            ref={(el) => {
+              plaqueRefs.current[idx] = el;
+            }}
+            style={{
+              backdropFilter: 'blur(8px)',
+              WebkitBackdropFilter: 'blur(8px)',
+              backgroundColor: 'rgba(15, 12, 10, 0.82)',
+              border: '1px solid rgba(198, 134, 90, 0.5)',
+              borderRadius: '6px',
+            }}
+            className="pointer-events-none absolute top-0 left-0 z-20 min-w-[48px] px-2.5 py-1 flex flex-col items-center justify-center leading-none shadow-[0_8px_20px_rgba(0,0,0,0.55)] transition-opacity duration-150 will-change-transform"
+          >
+            <span className="font-sans text-[11px] font-bold text-[#F5F0E8]">
+              {plaque.main}
+            </span>
+            <span className="font-mono text-[8px] uppercase tracking-[0.12em] text-[#D49A6A] mt-0.5">
+              {plaque.sub}
+            </span>
+          </div>
+        ))}
     </div>
   );
 }
